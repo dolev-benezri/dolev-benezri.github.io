@@ -1,0 +1,92 @@
+<!doctype html>
+<!-- The site's earlier address. The same file is lets_learn/index.html and the root 404.html, so every old path under /lets_learn lands here
+     (legal.html too); any other path on this host is a plain "not found". -->
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>המערכת שלי עברה כתובת</title>
+<link rel="canonical" href="https://lets-learn-il.github.io/">
+<noscript><meta http-equiv="refresh" content="0; url=https://lets-learn-il.github.io/"></noscript>
+<style>body { font: 16px/1.6 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 16px; background: #fff; color: #1a1a1a; }</style>
+</head>
+<body>
+<p id="msg">האתר עבר לכתובת <a id="go" href="https://lets-learn-il.github.io/">lets-learn-il.github.io</a>. מעבירים אתכם…</p>
+<script>
+// Old links keep working: the path after /lets_learn, the query and the hash (#f= friend link, #b= backup link, #edit) are carried over.
+// The saved state lives in this origin's localStorage, which the new address cannot read: the first visit hands it over once, as a backup
+// link in the site's own format (share.js backupLink: deflate + base64url of { ...state, v: 1, edit }). The new site asks before replacing
+// a state it already has, and keeps the link while its terms card is up.
+// ponytail: on that one visit the hand-over replaces the old link's hash (the record matters more; the link works on the next click).
+// Other programs' stashes and the per-device flags stay behind.
+const NEW = 'https://lets-learn-il.github.io/', KEY = 'afeka-sched-v1', EDIT = KEY + '-edit', MOVED = KEY + '-moved';
+const BACKUP_MAX = 65536, DECODED_MAX = 262144; // what the new site's share.js readHash accepts
+const encode = async (obj) => {
+  const bytes = new Uint8Array(await new Response(new Blob([new TextEncoder().encode(JSON.stringify(obj))]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+// the link for obj, or null when the new site would refuse it as too long
+const linkOf = async (obj) => {
+  if (new TextEncoder().encode(JSON.stringify(obj)).length > DECODED_MAX) return null;
+  const b = await encode(obj);
+  return b.length > BACKUP_MAX ? null : `${NEW}#b=${b}`;
+};
+// the edit page's part of a backup: the loaded schedule and the work on it, without the import draft (edit-state.js backupEdit)
+const editPart = () => {
+  try {
+    const e = JSON.parse(localStorage.getItem(EDIT));
+    return e && typeof e === 'object' && Array.isArray(e.original) && e.original.length ? { ...e, draft: null } : null;
+  } catch {
+    return null;
+  }
+};
+// The site saves a state on any visit, so a student who once opened it and left has one with nothing in it: that is not a record to hand
+// over (it would swallow the link it came with and replace the track picked on the new site). It is empty only when every field the student
+// can fill still holds what the site writes by itself (its DEFAULT at the move, web/app.js), passed courses aside that the site marked by
+// itself. Anything else, a field it does not know or an older shape of one included, counts as entered: a record handed over by mistake
+// costs one question at the new site; one left behind is lost. (A browser without Object.hasOwn has no CompressionStream either.)
+const UNTOUCHED = {
+  program: 30, name: '', failed: {}, grades: {}, exempt: [], outsideDone: [], choices: {}, friends: [], pins: [],
+  profile: { year: null, amirnet: null, specs: [], summer: false }, scope: 'year', load: 'even', sortBy: 'best', semesterOf: {},
+  programSet: false, specDraft: null,
+  weights: { friends: 1, progress: 5, freeDays: 1, compact: 1, timeWindow: 1, examSpread: 1 },
+  constraints: { dayOff: [6], dayOffHard: false, notBefore: '', notAfter: '20:00', windowHard: false, maxCredits: null, maxDays: null,
+    examsSameDay: 'hours', includeFull: false, split: false, blocks: [], lecturers: {} }
+};
+const SITE_OWN = ['v', 'year', 'semester', 'startYear', 'passed', 'assumed', 'yearIds', 'retakeSeen', 'prefsV', 'prefsNote'];
+const same = (a, b) =>
+  a === b || (!!a && !!b && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b) &&
+    Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => Object.hasOwn(b, k) && same(a[k], b[k])));
+const entered = (s) => {
+  const assumed = new Set(Array.isArray(s.assumed) ? s.assumed : []);
+  if (s.passed != null && !(Array.isArray(s.passed) && s.passed.every((id) => assumed.has(id)))) return true;
+  return Object.keys(s).some((k) => !SITE_OWN.includes(k) && !(Object.hasOwn(UNTOUCHED, k) && same(s[k], UNTOUCHED[k])));
+};
+if (!/^\/lets_learn(\/|$)/.test(location.pathname)) {
+  document.title = 'הדף לא נמצא';
+  document.getElementById('msg').textContent = 'הדף לא נמצא.';
+} else
+  (async () => {
+    let url = NEW + location.pathname.replace(/^\/lets_learn\/?/, '') + location.search + location.hash;
+    try {
+      const saved = localStorage.getItem(KEY);
+      if (saved && !localStorage.getItem(MOVED)) {
+        const state = { ...JSON.parse(saved), v: 1 }, edit = editPart();
+        // the new site refuses a backup with no passed list (share.js readHash); a save from before the site worked it out has none
+        const sent = Array.isArray(state.passed) ? state : { ...state, passed: [] };
+        const link = !entered(state) && !edit ? null : (edit && (await linkOf({ ...sent, edit }))) || (await linkOf(sent));
+        if (link) {
+          url = link;
+          localStorage.setItem(MOVED, '1');
+        }
+      }
+    } catch { /* storage unavailable, an unreadable state, or no CompressionStream (older Safari): a plain redirect */ }
+    document.getElementById('go').href = url;
+    location.replace(url);
+  })();
+</script>
+</body>
+</html>
